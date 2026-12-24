@@ -1,0 +1,64 @@
+name: Build iPhone app
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+env:
+  PHONEDIVE_COMMIT: 288b7302cfbb725350dccd578cb3d928a25ec03d
+  RUSTUP_TOOLCHAIN: 1.95.0
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          brew install xcodegen ripgrep
+          command -v rustup >/dev/null || { curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --no-modify-path; }
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustup target add --toolchain "$RUSTUP_TOOLCHAIN" aarch64-apple-ios aarch64-apple-ios-sim
+      - name: Fetch pinned PhoneDive and adapt it
+        run: |
+          git clone https://github.com/tamtom/phonedive.git app
+          git -C app checkout --detach "$PHONEDIVE_COMMIT"
+          python3 patch_free_account.py app
+          git -C app diff --stat
+      - name: Native parts
+        working-directory: app/ios
+        run: |
+          python3 Scripts/bootstrap.py
+          bash Scripts/build-native.sh
+          bash Scripts/prepare-webrtc.sh
+      - name: Compile
+        working-directory: app/ios
+        run: |
+          printf 'PHONEDIVE_BUNDLE_ID = com.laimdesigns.phonedive\nPHONEDIVE_TEAM =\n' > Config/Local.xcconfig
+          xcodegen generate --spec project.yml
+          set -o pipefail
+          xcodebuild -project PhoneDive.xcodeproj -scheme PhoneDive -destination 'generic/platform=iOS' \
+            -configuration Release -skipMacroValidation -skipPackagePluginValidation \
+            -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO build 2>&1 | tee build.log | grep -E "error:|warning: unre|BUILD" || { grep -n "error:" build.log | head -40; exit 1; }
+      - name: Package and check
+        run: |
+          python3 app/ios/Scripts/package-unsigned.py
+          cp app/ios/.build/PhoneDive-unsigned.ipa PhoneDive.ipa
+          ! unzip -l PhoneDive.ipa | grep -i PhoneDiveTunnel
+          shasum -a 256 PhoneDive.ipa | tee SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-log
+          path: app/ios/build.log
+          if-no-files-found: ignore
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-${{ github.run_number }}" PhoneDive.ipa SHA256SUMS \
+            --title "Build ${{ github.run_number }}" \
+            --notes "Unsigned test build of PhoneDive for a free Apple Account. Needs iOS 27 and LocalDevVPN."
