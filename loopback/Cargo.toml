@@ -13,4 +13,4 @@ base64 = "0.22"
 
 [profile.release]
 panic = "unwind"
-strip = "debuginfo"
+strip = "none"

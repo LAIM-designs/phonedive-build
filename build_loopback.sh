@@ -27,7 +27,7 @@ for target in aarch64-apple-ios aarch64-apple-ios-sim; do
 <key>MinimumOSVersion</key><string>27.0</string>
 </dict></plist>
 P
-  otool -D "$fw/Loopback" | tail -1; nm -gU "$fw/Loopback" | grep -c pd_loopback_
+  xcrun dyld_info -validate_only "$fw/Loopback" || true; otool -D "$fw/Loopback" | tail -1; nm -gU "$fw/Loopback" | grep -c pd_loopback_
   args+=(-framework "$fw")
 done
 rm -rf "$out"; mkdir -p "$(dirname "$out")"

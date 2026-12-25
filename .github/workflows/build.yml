@@ -50,7 +50,7 @@ jobs:
         run: |
           python3 tests/add_ui_tests.py app
           loopback/target/release/examples/serve & S=$!
-          sleep 2; cd app/ios; PD_TUNNEL=1 swift test 2>&1 | tail -60; R=${PIPESTATUS[0]}
+          sleep 2; cd app/ios; PD_TUNNEL=1 swift test > test.log 2>&1; R=$?; grep -E "Executed|LoopbackE2E|failed|error:|Test run" test.log || tail -40 test.log
           kill $S; exit $R
       - name: App on a simulated iPhone, answering the real tunnel
         if: always()
