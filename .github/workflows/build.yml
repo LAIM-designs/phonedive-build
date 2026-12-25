@@ -6,10 +6,10 @@ on:
 permissions:
   contents: write
 env:
-  PHONEDIVE_COMMIT: 91d650ffe98e03458e9e93b9e9be808ceceaa3be
+  PHONEDIVE_COMMIT: 0194865d751a266b432caa09751d285246fa9c65
   RUSTUP_TOOLCHAIN: 1.95.0
 jobs:
-  build:
+  check:
     runs-on: xcode-27
     timeout-minutes: 90
     steps:
@@ -34,6 +34,71 @@ jobs:
           python3 Scripts/bootstrap.py
           bash Scripts/build-native.sh
           bash Scripts/prepare-webrtc.sh
+          bash "$GITHUB_WORKSPACE/build_loopback.sh" "$PWD/.build/sdk/Loopback.xcframework"
+      - name: Tunnel tests
+        run: |
+          cargo test --release --locked --manifest-path loopback/Cargo.toml
+          cargo build --release --locked --example serve --manifest-path loopback/Cargo.toml
+      - name: Real WireGuard tunnel
+        run: |
+          brew install wireguard-go wireguard-tools
+          sudo mkdir -p /etc/wireguard && sudo cp tests/Loopback.conf /etc/wireguard/pd0.conf
+          sudo "$(brew --prefix)/bin/bash" "$(brew --prefix)/bin/wg-quick" up pd0
+          ifconfig | grep -B3 10.7.0.10
+          python3 tests/e2e.py loopback/target/release/examples/serve
+      - name: PhoneDive's own tests
+        run: |
+          python3 tests/add_ui_tests.py app
+          loopback/target/release/examples/serve & S=$!
+          sleep 2; cd app/ios; PD_TUNNEL=1 swift test 2>&1 | tail -60; R=${PIPESTATUS[0]}
+          kill $S; exit $R
+      - name: App on a simulated iPhone, answering the real tunnel
+        if: always()
+        working-directory: app/ios
+        run: |
+          xcodegen generate --spec project.yml
+          xcrun simctl list devices available | head -30
+          ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];print([x['udid'] for r,l in sorted(d.items()) if 'iOS-27' in r for x in l if 'iPhone' in x['name']][-1])")
+          set -o pipefail
+          xcodebuild test -project PhoneDive.xcodeproj -scheme PhoneDive -destination "id=$ID" -resultBundlePath "$RUNNER_TEMP/ui.xcresult" \
+            -skipMacroValidation -skipPackagePluginValidation -derivedDataPath SimData 2>&1 | tee sim.log | grep -E "error:|SCREEN|BUTTON|Test Case|XCTAssert|\*\* " || { tail -60 sim.log; exit 1; }
+      - name: Collect screenshots
+        if: always()
+        run: |
+          mkdir -p shots; xcrun xcresulttool export attachments --path "$RUNNER_TEMP/ui.xcresult" --output-path shots || true
+          cp app/ios/sim.log shots/ || true; cp ~/Library/Logs/DiagnosticReports/PhoneDive* shots/ 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: checks
+          path: shots
+  build:
+    needs: check
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          brew install xcodegen ripgrep
+          command -v rustup >/dev/null || { curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --no-modify-path; }
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustup target add --toolchain "$RUSTUP_TOOLCHAIN" aarch64-apple-ios aarch64-apple-ios-sim
+      - name: Fetch pinned PhoneDive and adapt it
+        run: |
+          git clone https://github.com/tamtom/phonedive.git app
+          git -C app checkout --detach "$PHONEDIVE_COMMIT"
+          python3 patch_free_account.py app
+          git -C app diff --stat
+      - name: Native parts
+        working-directory: app/ios
+        run: |
+          python3 Scripts/bootstrap.py
+          bash Scripts/build-native.sh
+          bash Scripts/prepare-webrtc.sh
+          bash "$GITHUB_WORKSPACE/build_loopback.sh" "$PWD/.build/sdk/Loopback.xcframework"
       - name: Compile
         working-directory: app/ios
         run: |
@@ -47,7 +112,8 @@ jobs:
         run: |
           python3 app/ios/Scripts/package-unsigned.py
           cp app/ios/.build/PhoneDive-unsigned.ipa PhoneDive.ipa
-          ! unzip -l PhoneDive.ipa | grep -i PhoneDiveTunnel
+          if unzip -l PhoneDive.ipa | grep -i PhoneDiveTunnel; then exit 1; fi
+          unzip -l PhoneDive.ipa | grep Frameworks/Loopback.framework/Loopback
           shasum -a 256 PhoneDive.ipa | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
         if: always()
@@ -61,4 +127,4 @@ jobs:
         run: |
           gh release create "build-${{ github.run_number }}" PhoneDive.ipa SHA256SUMS \
             --title "Build ${{ github.run_number }}" \
-            --notes "Unsigned test build of PhoneDive for a free Apple Account. Needs iOS 27 and LocalDevVPN."
+            --notes "Unsigned test build of PhoneDive for a free Apple Account. Needs iOS 27 and the WireGuard app."

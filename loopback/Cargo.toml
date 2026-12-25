@@ -1,0 +1,16 @@
+[package]
+name = "loopback"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+boringtun = "=0.7.1"
+base64 = "0.22"
+
+[profile.release]
+panic = "unwind"
+strip = "debuginfo"

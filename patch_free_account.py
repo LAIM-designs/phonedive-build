@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Make a PhoneDive source tree signable with a free Apple Account.
 
-Free accounts cannot sign Network Extensions, so the embedded tunnel is removed
-and the app uses the separate LocalDevVPN app, which gives the same 10.7.0.1 route.
+Free accounts cannot sign Network Extensions, so the embedded tunnel is removed.
+The free WireGuard app carries the tunnel instead, and PhoneDive answers it itself.
 Every edit must match exactly once, or the build stops.
 """
 import pathlib
+import shutil
 import sys
 
+here = pathlib.Path(__file__).resolve().parent
 root = pathlib.Path(sys.argv[1]) / "ios"
 
 
@@ -29,7 +31,13 @@ project.write_text(text[:start] + text[end:], encoding="utf-8")
 edit("project.yml",
      ("      - target: PhoneDiveTunnel\n        embed: true\n", ""),
      ("        CODE_SIGN_ENTITLEMENTS: Templates/EmbeddedTunnel/Host.entitlements\n", ""),
-     ("        PhoneDiveTunnel: all\n", ""))
+     ("        PhoneDiveTunnel: all\n", ""),
+     ("      - framework: .build/sdk/WebRTC.xcframework\n",
+      "      - framework: .build/sdk/Loopback.xcframework\n        embed: true\n        codeSign: true\n"
+      "      - framework: .build/sdk/WebRTC.xcframework\n"))
+shutil.copy(here / "LoopbackServer.swift", root / "PhoneDiveApp/LoopbackServer.swift")
+edit("PhoneDiveApp/PhoneDiveApp.swift",
+     ("                    await agent.boot()\n", "                    LoopbackServer.begin()\n                    await agent.boot()\n"))
 if "PhoneDiveTunnel" in project.read_text(encoding="utf-8"):
     raise SystemExit("project.yml still names the tunnel")
 
@@ -38,13 +46,14 @@ a = controller.index('        usingSharedVPN = false\n\n        statusMessage = 
 b = controller.index("    func stopTunnel() async {")
 edit("PhoneDiveApp/PhoneController.swift",
      (controller[a:b],
-      "        // Free-account build: LocalDevVPN is the only tunnel.\n"
+      "        // Free-account build: WireGuard carries the only tunnel.\n"
       "        usingSharedVPN = false\n"
-      '        statusMessage = "Open LocalDevVPN and tap Connect, then come back."\n'
-      '        recordTimeline("localdevvpn-missing")\n'
+      "        lastError = LoopbackServer.help\n"
+      "        statusMessage = LoopbackServer.help\n"
+      '        recordTimeline("loopback-off")\n'
       "    }\n\n"),
      ("if UserVPNLoopbackProbe.hasOtherVPN(), await UserVPNLoopbackProbe.returns() {",
-      "if await UserVPNLoopbackProbe.returns() {"),
+      "if await LoopbackServer.reachesPhone() {"),
      ("            let saved = (try? await NETunnelProviderManager.loadAllFromPreferences()) ?? []\n"
       "            tunnelProfileMissing = saved.isEmpty\n"
       "            if !loadOnly && !tunnelProfileMissing { await ensureTunnelUp() }\n",
@@ -52,6 +61,6 @@ edit("PhoneDiveApp/PhoneController.swift",
       "            if !loadOnly { await ensureTunnelUp() }\n"))
 
 edit("PhoneDiveApp/Resources/en.lproj/Localizable.strings",
-     ('"pair.step1" = "Allow the local connection";', '"pair.step1" = "Connect LocalDevVPN";'),
+     ('"pair.step1" = "Allow the local connection";', '"pair.step1" = "Turn on Loopback";'),
      ('"pair.tunnel_body" = "iOS asks two questions: to add a VPN configuration, and to find devices on the local network. Tap Allow for each one. This connection stays inside this iPhone. It sends no data to the internet.";',
-      '"pair.tunnel_body" = "Open the LocalDevVPN app and tap Connect. Come back here and tap Continue. If iOS asks about the local network, tap Allow.";'))
+      '"pair.tunnel_body" = "Join Wi-Fi, open the WireGuard app and turn on Loopback. Come back here and tap Continue. If iOS asks about the local network, tap Allow.";'))
