@@ -1,5 +1,6 @@
 import XCTest
 
+@MainActor
 final class PhoneDiveUITests: XCTestCase {
     let app = XCUIApplication()
     func shot(_ name: String) {
