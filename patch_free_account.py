@@ -47,9 +47,9 @@ edit("PhoneDiveApp/PhoneController.swift",
       "if await UserVPNLoopbackProbe.returns() {"),
      ("            let saved = (try? await NETunnelProviderManager.loadAllFromPreferences()) ?? []\n"
       "            tunnelProfileMissing = saved.isEmpty\n"
-      "            if !tunnelProfileMissing { await ensureTunnelUp() }\n",
+      "            if !loadOnly && !tunnelProfileMissing { await ensureTunnelUp() }\n",
       "            tunnelProfileMissing = false\n"
-      "            await ensureTunnelUp()\n"))
+      "            if !loadOnly { await ensureTunnelUp() }\n"))
 
 edit("PhoneDiveApp/Resources/en.lproj/Localizable.strings",
      ('"pair.step1" = "Allow the local connection";', '"pair.step1" = "Connect LocalDevVPN";'),

@@ -6,7 +6,7 @@ on:
 permissions:
   contents: write
 env:
-  PHONEDIVE_COMMIT: 288b7302cfbb725350dccd578cb3d928a25ec03d
+  PHONEDIVE_COMMIT: 91d650ffe98e03458e9e93b9e9be808ceceaa3be
   RUSTUP_TOOLCHAIN: 1.95.0
 jobs:
   build:
